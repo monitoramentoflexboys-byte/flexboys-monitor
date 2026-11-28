@@ -1,3 +1,4 @@
+<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
 <title>FlexBoys Agentes</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -690,7 +691,7 @@ body::before {
   <div class="header-sep"></div>
   <div class="live-pill">
     <div class="live-dot"></div>
-    <div class="live-text">Agentes · <span id="snap-ts">carregando...</span></div>
+    <div class="live-text">Atualizado <span id="snap-ts">carregando...</span></div>
   </div>
   <button class="header-refresh" onclick="loadData(true)" id="refresh-btn">
     <span class="refresh-icon">⟳</span>
@@ -1001,8 +1002,7 @@ async function loadData(manual = false) {
 
     lastLoadedAt = new Date();
 
-    const ts = latestDate(rawData);
-    document.getElementById('snap-ts').textContent = ts ? fmtTime(ts) : '—';
+    document.getElementById('snap-ts').textContent = fmtTime(lastLoadedAt);
 
     updateKpis();
     populateGerenteFilter();
@@ -1664,3 +1664,5 @@ function toggleRefresh() {
    ════════════════════════════════════════════════ */
 loadData().then(() => startRefreshTimer());
 </script>
+
+</body></html>
