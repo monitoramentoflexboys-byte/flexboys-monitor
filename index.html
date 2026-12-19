@@ -1605,6 +1605,9 @@ async function fetchIntelData() {
 
 /* ── MANHÃ NAS RUAS ── extrai hora de saída real do Historico Ecommerce */
 function getHoraSaida(row) {
+  // V3: a hora em que o pedido entrou em "EM ROTA DE ENTREGA" no Tracken (Data Historico)
+  const dh = parseDataHist(row['Data Historico'] || row['Data Histórico']);
+  if (dh) return String(dh.getHours()).padStart(2,'0') + ':' + String(dh.getMinutes()).padStart(2,'0');
   const ecom = (row['Historico Ecommerce'] || row['Histórico Ecommerce'] || '').trim();
   if (!ecom) return null;
   const partes = ecom.split(/<ql>/i);
@@ -1729,25 +1732,22 @@ function getGerente(row) {
 }
 
 function normalizeServico(row) {
-  // Coluna F (Historico Ecommerce) é a fonte verdadeira do marketplace
-  const ecom = (row['Historico Ecommerce'] || row['Histórico Ecommerce'] || '').trim().toUpperCase();
-  const ecomFirst = ecom.split('<QL>')[0].trim();
-  if (ecomFirst.includes('MERCADO LIVRE')) return 'ML';
-  if (ecomFirst.startsWith('EM ROTA DE ENTREGA') || ecomFirst.startsWith('A CAMINHO') && !ecomFirst.includes('MERCADO LIVRE')) {
-    // Shopee usa "EM ROTA DE ENTREGA: ..." no marketplace
-    // fallback: verifica coluna Serviço
-  }
-  const s = (row['Servico'] || row['Serviço'] || '').trim().toUpperCase();
-  if (s.includes('SHOPEE')) return 'SHOPEE';
-  if (s.includes('MERCADO') || s.includes('FLEX')) return 'ML';
-  // Se ecom tem "EM ROTA DE ENTREGA" sem ML → Shopee
-  if (ecomFirst.startsWith('EM ROTA DE ENTREGA')) return 'SHOPEE';
-  return 'OUTROS';
+  // V3: a coluna Servico decide o marketplace. O Histórico Ecommerce tem dado ruim e não é mais usado.
+  const sv = (row['Servico'] || row['Serviço'] || '').trim().toUpperCase();
+  if (sv.includes('SHOPEE')) return 'SHOPEE';
+  if (sv.includes('MERCADO') || sv.includes('FLEX') || sv.includes('MELI') || sv.startsWith('PACOTE GRANDE')) return 'ML';
+  if (sv) return 'OUTROS';
+  // Servico vazio (não deveria acontecer): último recurso, o texto do ecommerce
+  const ecomFirst = (row['Historico Ecommerce'] || row['Histórico Ecommerce'] || '').trim().toUpperCase().split('<QL>')[0];
+  return ecomFirst.includes('MERCADO LIVRE') ? 'ML' : 'OUTROS';
 }
 
 // Verifica se o agente deu baixa SOMENTE no Tracken, mas pedido ainda em aberto no marketplace
 // Retorna string com o status indevido, ou '' se está tudo ok
 function detectBurla(row) {
+  return '';  // V3: a Base só tem Histórico = EM ROTA DE ENTREGA, então não existe "baixa só no Tracken" para detectar aqui
+}
+function detectBurlaAntigo(row) {
   const hist = (row['Historico'] || row['Histórico'] || '').trim().toUpperCase();
   const ecom = (row['Historico Ecommerce'] || row['Histórico Ecommerce'] || '').trim().toUpperCase();
   const ecomFirst = ecom.split('<QL>')[0].trim();
@@ -2030,6 +2030,18 @@ function render() {
   document.getElementById('k-entregue').textContent = entregue;
   document.getElementById('k-ausente').textContent  = ausente;
   document.getElementById('k-outros').textContent   = outros;
+  // V3: a Base só tem "EM ROTA DE ENTREGA". Entregue/Ausente/Outros viram "Baixas 60 min" (aba Baixas) ou ficam escondidos.
+  (function () {
+    const tile = id => document.getElementById(id).closest('.kpi');
+    tile('k-ausente').style.display = 'none';
+    tile('k-outros').style.display  = 'none';
+    const te = tile('k-entregue');
+    if (BAIXAS && BAIXAS.resumo && BAIXAS.resumo.baixas_60min !== undefined) {
+      te.style.display = '';
+      te.querySelector('.kpi-label').textContent = 'Baixas 60 min';
+      document.getElementById('k-entregue').textContent = BAIXAS.resumo.baixas_60min;
+    } else { te.style.display = 'none'; }
+  })();
 
   // KPI bars — proporção do total
   const pct = v => total > 0 ? Math.round(v / total * 100) : 0;
@@ -2543,10 +2555,11 @@ function buscarAgente() {
           <div class="status-tile-val" style="color:var(--rota)">${totalAberto}</div>
           <div class="status-tile-label">Em Aberto</div>
         </div>
+        ${(() => { const b = BAIXAS && BAIXAS.agentes[cod]; return b ? `
         <div class="status-tile">
-          <div class="status-tile-val" style="color:#FF4444">${burlaCount}</div>
-          <div class="status-tile-label">Burla Tracken</div>
-        </div>
+          <div class="status-tile-val" style="color:${b.situacao==='PARADO'?'#FF4444':'var(--ok)'}">${b.ultima_baixa||'—'}</div>
+          <div class="status-tile-label">Última baixa${b.min_sem_baixa!==''?' · há '+b.min_sem_baixa+' min':''} · ${b.situacao}</div>
+        </div>` : ''; })()}
       </div>
       <div class="card-head">
         <span class="section-title">${rows.length} Pedidos em Aberto</span>
@@ -2811,8 +2824,29 @@ const SHEETS_BASE_ID      = "2PACX-1vRcxVKmt__Dq3kYrCvQHBu8gS18z14sb5PeLyG-dPSpr
 const SHEETS_CONTROLE_GID  = "1344066483"; // aba Controle  (B2 = timestamp da última atualização)
 const SHEETS_HISTORICO_GID = "1196155193"; // aba Historico (snapshot anterior)
 
+const SHEETS_BAIXAS_GID    = "";           // V3: aba Baixas (última baixa por agente). Preencha com o gid da aba depois de publicá-la na web.
+let BAIXAS = null;                           // { resumo:{...}, agentes:{ cod: {...} } } — null se a aba não estiver configurada
 const SHEETS_CONTROLE_URL  = `https://docs.google.com/spreadsheets/d/e/${SHEETS_BASE_ID}/pub?gid=${SHEETS_CONTROLE_GID}&single=true&output=csv`;
 const SHEETS_HISTORICO_URL = `https://docs.google.com/spreadsheets/d/e/${SHEETS_BASE_ID}/pub?gid=${SHEETS_HISTORICO_GID}&single=true&output=csv`;
+
+async function fetchBaixas() {
+  if (!SHEETS_BAIXAS_GID) return null;
+  try {
+    const r = await fetch(`https://docs.google.com/spreadsheets/d/e/${SHEETS_BASE_ID}/pub?gid=${SHEETS_BAIXAS_GID}&single=true&output=csv`);
+    if (!r.ok) return null;
+    const txt = await r.text();
+    if (txt.trim().startsWith('<!')) return null;
+    const ws = XLSX.read(txt, {type:'string'}).Sheets;
+    const linhas = XLSX.utils.sheet_to_json(ws[Object.keys(ws)[0]], {header:1, defval:''});
+    const resumo = {}, agentes = {};
+    linhas.forEach((l, i) => {
+      if (l[12]) resumo[l[12]] = l[13];
+      if (i > 0 && l[0] !== '') agentes[String(l[0])] = {cod:l[0], agente:l[1], regiao:l[2], em_rota:l[3], baixas_30min:l[4], baixas_60min:l[5],
+        ultima_baixa:l[6], min_sem_baixa:l[7], situacao:l[8], saiu_as:l[9], previsao_fim:l[10]};
+    });
+    return {resumo, agentes};
+  } catch (e) { console.warn('[Baixas] erro:', e); return null; }
+}
 
 // Busca aba Historico (snapshot anterior salvo pelo Python) e retorna
 // mapa { codigoAgente → qtdPedidos } para comparação universal.
@@ -2901,12 +2935,14 @@ async function autoLoadFromSheets() {
   try {
     status.textContent = 'Conectando ao Google Sheets...';
     // Carrega Base, Controle (timestamp), Historico (snapshot anterior) e Intel em paralelo
-    const [resp, snapInfo, histQtd] = await Promise.all([
+    const [resp, snapInfo, histQtd, , baixas] = await Promise.all([
       fetch(SHEETS_URL),
       fetchSnapTime(),
       fetchHistoricoQtd(),
-      fetchIntelData()   // carrega flexboys_intel.json em paralelo
+      fetchIntelData(),  // carrega flexboys_intel.json em paralelo
+      fetchBaixas()      // V3: última baixa por agente (aba Baixas)
     ]);
+    BAIXAS = baixas;
     if (!resp.ok) throw new Error('HTTP ' + resp.status);
     const csv = await resp.text();
     const wb  = XLSX.read(csv, {type:'string'});
